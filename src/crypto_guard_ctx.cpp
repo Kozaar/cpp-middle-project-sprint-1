@@ -2,14 +2,18 @@
 #include "crypto_guard_ctx.h"
 
 #include <array>
+#include <iomanip>
 #include <memory>
+#include <openssl/err.h>
 #include <openssl/evp.h>
-#include <print>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using CipherCtxUniquePtr =
     std::unique_ptr<EVP_CIPHER_CTX, decltype([](EVP_CIPHER_CTX *ctx) { EVP_CIPHER_CTX_free(ctx); })>;
+using MdCtxUniquePtr = std::unique_ptr<EVP_MD_CTX, decltype([](EVP_MD_CTX *ctx) { EVP_MD_CTX_free(ctx); })>;
 
 namespace {
 
@@ -41,7 +45,7 @@ public:
 
     void EncryptFile(std::iostream &inStream, std::iostream &outStream, std::string_view password) {
         if (!inStream || !outStream) {
-            throw std::runtime_error("got invalid stream");
+            HandleError("got invalid stream");
         }
         auto params = CreateChiperParamsFromPassword(password);
         params.encrypt = 1;
@@ -50,14 +54,61 @@ public:
 
     void DecryptFile(std::iostream &inStream, std::iostream &outStream, std::string_view password) {
         if (!inStream || !outStream) {
-            throw std::runtime_error("got invalid stream");
+            HandleError("got invalid stream");
         }
         auto params = CreateChiperParamsFromPassword(password);
         params.encrypt = 0;
         DoCrypt(params, inStream, outStream);
     }
 
-    std::string CalculateChecksum(std::iostream &inStream) { return "NOT_IMPLEMENTED"; }
+    std::string CalculateChecksum(std::iostream &inStream) {
+        MdCtxUniquePtr ctx(EVP_MD_CTX_new());
+        if (!ctx) {
+            HandleError("failed to create message digest context");
+        }
+
+        const EVP_MD *md = EVP_sha256();
+        if (!md) {
+            HandleError("SHA256 algorithm not available");
+        }
+
+        if (!EVP_DigestInit_ex2(ctx.get(), md, nullptr)) {
+            HandleError("message digest initialization failed");
+        }
+
+        const size_t bufferSize = 4096;
+        char buff[bufferSize];
+        size_t bytesRead = 0;
+
+        while (inStream) {
+            inStream.read(buff, bufferSize);
+            bytesRead = inStream.gcount();
+            if (bytesRead > 0) {
+                if (!EVP_DigestUpdate(ctx.get(), buff, bytesRead)) {
+                    HandleError("message digest update failed");
+                }
+            }
+
+            if (inStream.eof()) {
+                break;
+            } else if (inStream.fail()) {
+                HandleError("failed to read from stream");
+            }
+        }
+
+        unsigned char md_value[EVP_MAX_MD_SIZE];
+        unsigned int md_len;
+        if (!EVP_DigestFinal_ex(ctx.get(), md_value, &md_len)) {
+            HandleError("message digest finalization failed.\n");
+        }
+
+        std::stringstream hexStr;
+        hexStr << std::hex << std::setfill('0');
+        for (unsigned int i = 0; i < md_len; ++i) {
+            hexStr << std::setw(2) << static_cast<unsigned int>(md_value[i]);
+        }
+        return hexStr.str();
+    }
 
     AesCipherParams CreateChiperParamsFromPassword(std::string_view password) {
         AesCipherParams params;
@@ -68,7 +119,7 @@ public:
                                     params.key.data(), params.iv.data());
 
         if (result == 0) {
-            throw std::runtime_error{"Failed to create a key from password"};
+            HandleError("Failed to create a key from password");
         }
 
         return params;
@@ -78,12 +129,12 @@ private:
     void DoCrypt(const AesCipherParams &params, std::iostream &inStream, std::iostream &outStream) {
         CipherCtxUniquePtr ctx(EVP_CIPHER_CTX_new());
         if (!ctx) {
-            throw std::runtime_error("failed to create cipher context");
+            HandleError("failed to create cipher context");
         }
 
         if (!EVP_CipherInit_ex(ctx.get(), params.cipher, nullptr, params.key.data(), params.iv.data(),
                                params.encrypt)) {
-            throw std::runtime_error("failed to init ctx");
+            HandleError("failed to init ctx");
         }
 
         const size_t bufferSize = 4096;
@@ -97,32 +148,42 @@ private:
             bytesRead = inStream.gcount();
             if (bytesRead > 0) {
                 if (!EVP_CipherUpdate(ctx.get(), outBuf.data(), &outLen, inBuf.data(), bytesRead)) {
-                    throw std::runtime_error("failed to update ctx");
+                    HandleError("failed to update ctx");
                 }
 
                 outStream.write(reinterpret_cast<const char *>(outBuf.data()), outLen);
                 if (!outStream) {
-                    throw std::runtime_error("failed to write to output stream");
+                    HandleError("failed to write to output stream");
                 }
             }
 
             if (inStream.eof()) {
                 break;
             } else if (inStream.fail()) {
-                throw std::runtime_error("failed to read from stream");
+                HandleError("failed to read from stream");
             }
         }
 
         if (!EVP_CipherFinal_ex(ctx.get(), outBuf.data(), &outLen)) {
-            throw std::runtime_error("failed to finalize encryption");
+            HandleError("failed to finalize encryption");
         }
         if (outLen > 0) {
             outStream.write(reinterpret_cast<const char *>(outBuf.data()), outLen);
             if (!outStream) {
-                throw std::runtime_error("failed to write to output stream");
+                HandleError("failed to write to output stream");
             }
         }
         outStream.flush();
+    }
+
+    void HandleError(const std::string &msg) {
+        unsigned long err = ERR_get_error();
+        if (err) {
+            char errBuf[256];
+            ERR_error_string_n(err, errBuf, sizeof(errBuf));
+            throw std::runtime_error(msg + ": " + errBuf);
+        }
+        throw std::runtime_error(msg);
     }
 };
 
