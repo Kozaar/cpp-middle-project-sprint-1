@@ -96,16 +96,16 @@ public:
             }
         }
 
-        unsigned char md_value[EVP_MAX_MD_SIZE];
-        unsigned int md_len;
-        if (!EVP_DigestFinal_ex(ctx.get(), md_value, &md_len)) {
+        unsigned char mdValue[EVP_MAX_MD_SIZE];
+        unsigned int mdLen;
+        if (!EVP_DigestFinal_ex(ctx.get(), mdValue, &mdLen)) {
             HandleError("message digest finalization failed.\n");
         }
 
         std::stringstream hexStr;
         hexStr << std::hex << std::setfill('0');
-        for (unsigned int i = 0; i < md_len; ++i) {
-            hexStr << std::setw(2) << static_cast<unsigned int>(md_value[i]);
+        for (unsigned int i = 0; i < mdLen; ++i) {
+            hexStr << std::setw(2) << static_cast<unsigned int>(mdValue[i]);
         }
         return hexStr.str();
     }

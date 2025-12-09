@@ -41,7 +41,6 @@ bool ProgramOptions::Parse(const int argc, const char *const argv[]) {
         po::store(po::parse_command_line(argc, argv, desc_), vm);
         po::notify(vm);
         if (vm.count("help")) {
-            std::print("found help\n");
             PrintOptions(desc_);
             return false;
         }

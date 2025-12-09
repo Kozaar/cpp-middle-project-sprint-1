@@ -1,4 +1,5 @@
 #include "crypto_guard_ctx.h"
+#include <climits>
 #include <gtest/gtest.h>
 #include <print>
 #include <sstream>
@@ -113,4 +114,40 @@ TEST(CryptoGuardTests, CalculateChecksumSuccessCheck) {
     std::stringstream inStream("test string");
     CryptoGuard::CryptoGuardCtx ctx;
     ASSERT_EQ(ctx.CalculateChecksum(inStream), etalon);
+}
+
+TEST(CryptoGuardTests, BinaryChecksumCheck) {
+    const std::string etalon("40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880");
+    std::stringstream inStream;
+    for (int i = 0; i <= UCHAR_MAX; ++i) {
+        // inStream << (char)i;
+        inStream.put(static_cast<char>(i));
+    }
+    CryptoGuard::CryptoGuardCtx ctx;
+    ASSERT_EQ(ctx.CalculateChecksum(inStream), etalon);
+}
+
+TEST(CryptoGuardTests, ChecksumWithCryptCheck) {
+    std::stringstream inStream("test string");
+    std::stringstream outStream;
+    std::stringstream decryptStream;
+    std::string checksumOriginal;
+    std::string checksumCrypted;
+    std::string_view password("1234567890");
+    CryptoGuard::CryptoGuardCtx ctx;
+    ASSERT_NO_THROW(checksumOriginal = ctx.CalculateChecksum(inStream));
+    inStream.clear();
+    inStream.seekg(0, std::ios::beg);
+
+    ASSERT_NO_THROW(ctx.EncryptFile(inStream, outStream, password));
+    inStream.clear();
+    inStream.seekg(0, std::ios::beg);
+    ASSERT_NO_THROW(checksumCrypted = ctx.CalculateChecksum(outStream));
+    ASSERT_NE(checksumOriginal, checksumCrypted);
+    outStream.clear();
+    outStream.seekg(0, std::ios::beg);
+
+    ASSERT_NO_THROW(ctx.DecryptFile(outStream, decryptStream, password));
+    ASSERT_EQ(inStream.str(), decryptStream.str());
+    ASSERT_EQ(checksumOriginal, ctx.CalculateChecksum(decryptStream));
 }
